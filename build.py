@@ -290,6 +290,97 @@ def _render_link_list(links, indent=8, icon="fas fa-link"):
 
 
 # ---------- Shared content blocks (tables, figures) ----------
+# Official per-meter prices from the client's Facebook ad (Dec 2026).
+# The cards state a length bracket, "המחיר למטר", the amount, and "כולל התקנה".
+# They are not labeled by fence type. The ad headline is "כל סוגי הגידור".
+# (label, price ILS per meter, min meters, max meters or None)
+PRICE_TIERS = (
+    ("מ-50 מטר עד 100 מטר", "110", 50, 100),
+    ("מ-100 מטר עד 150 מטר", "100", 100, 150),
+    ("מ-150 מטר ומעלה", "80", 150, None),
+)
+
+
+def _render_price_cards(indent=8):
+    """The three advertised prices, in the ad's own words."""
+    pad = " " * indent
+    inner = pad + "    "
+    cards = []
+    for label, price, _min_m, _max_m in PRICE_TIERS:
+        cards.append(
+            f"""{inner}<article class="price-card">
+{inner}    <p class="price-range">{label}</p>
+{inner}    <p class="price-label">המחיר למטר</p>
+{inner}    <p class="price-amount">{price} <span class="price-currency">₪</span></p>
+{inner}    <p class="price-includes">כולל התקנה</p>
+{inner}</article>"""
+        )
+    return f"{pad}<div class=\"price-board\">\n" + "\n".join(cards) + f"\n{pad}</div>"
+
+
+def _price_offer(label, price, min_m, max_m):
+    quantity = {"@type": "QuantitativeValue", "minValue": min_m, "unitCode": "MTR"}
+    if max_m is not None:
+        quantity["maxValue"] = max_m
+    return {
+        "@type": "Offer",
+        "name": f"גידור, {label}",
+        "description": f"המחיר למטר {price} ₪, {label}, כולל התקנה",
+        "price": price,
+        "priceCurrency": "ILS",
+        "eligibleQuantity": quantity,
+        "priceSpecification": {
+            "@type": "UnitPriceSpecification",
+            "price": price,
+            "priceCurrency": "ILS",
+            "unitText": "מטר",
+            "referenceQuantity": {
+                "@type": "QuantitativeValue",
+                "value": 1,
+                "unitCode": "MTR",
+            },
+        },
+    }
+
+
+def _official_offers():
+    return [_price_offer(*tier) for tier in PRICE_TIERS]
+
+
+def _offer_schema_block(service_name):
+    """Service + Offer/priceSpecification for the three advertised prices only."""
+    block = {
+        "@context": "https://schema.org",
+        "@type": "Service",
+        "name": service_name,
+        "provider": {"@id": f"{SITE}/#business"},
+        "areaServed": "ישראל",
+        "offers": _official_offers(),
+    }
+    return ('    <script type="application/ld+json">\n    '
+            + json.dumps(block, ensure_ascii=False, indent=4).replace("\n", "\n    ")
+            + "\n    </script>")
+
+
+def _offers_suffix():
+    """JSON fragment inserted into an existing Service node."""
+    rendered = json.dumps(_official_offers(), ensure_ascii=False, indent=8)
+    # Keep the array indented as a property value inside the Service object.
+    return ",\n        \"offers\": " + rendered.replace("\n", "\n        ")
+
+
+def _append_paragraphs(html, paragraphs, price_cards, pad, indent):
+    items = list(paragraphs or [])
+    if price_cards and items:
+        html.append(f"{pad}<p>{items[0]}</p>")
+        html.append(_render_price_cards(indent))
+        items = items[1:]
+    elif price_cards:
+        html.append(_render_price_cards(indent))
+    for paragraph in items:
+        html.append(f"{pad}<p>{paragraph}</p>")
+
+
 def _render_table(table, indent=8):
     """Render a styled data table. table = {"headers": [...], "rows": [[...], ...]}"""
     pad = " " * indent
@@ -483,8 +574,7 @@ def _render_city_sections(sections, indent=8):
     html = []
     for s in sections:
         html.append(f'{pad}<h2>{s["heading"]}</h2>')
-        for p in s.get("paragraphs", []):
-            html.append(f'{pad}<p>{p}</p>')
+        _append_paragraphs(html, s.get("paragraphs", []), s.get("price_cards"), pad, indent)
         if s.get("list"):
             html.append(f'{pad}<ul class="article-list">')
             for it in s["list"]:
@@ -811,6 +901,7 @@ def build_service_pages():
             "{og_image}": (f"{SITE}" + hero_image["src"]) if hero_image else OG_IMAGE_DEFAULT,
             "{service_name}": svc["service_name"],
             "{schema_description}": svc["schema_description"],
+            "{offers_suffix}": _offers_suffix() if svc.get("official_prices") else "",
             "{hero_title}": svc["hero_title"],
             "{hero_subtitle}": svc["hero_subtitle"],
             "{intro_heading}": svc["intro_heading"],
@@ -855,8 +946,8 @@ def _render_article_sections(sections):
     html = []
     for s in sections:
         html.append(f'                    <h2>{s["heading"]}</h2>')
-        for p in s["paragraphs"]:
-            html.append(f'                    <p>{p}</p>')
+        _append_paragraphs(html, s.get("paragraphs", []), s.get("price_cards"),
+                           "                    ", 20)
         if s.get("list"):
             html.append('                    <ul class="article-list">')
             for it in s["list"]:
@@ -975,6 +1066,15 @@ def _post_schema(post, url):
                  "acceptedAnswer": {"@type": "Answer", "text": f["a"]}}
                 for f in post["faq"]
             ],
+        })
+    if post.get("official_prices"):
+        blocks.append({
+            "@context": "https://schema.org",
+            "@type": "Service",
+            "name": "גידור אתרי בניה",
+            "provider": {"@id": f"{SITE}/#business"},
+            "areaServed": "ישראל",
+            "offers": _official_offers(),
         })
     import json as _json
     return "\n".join(
@@ -1270,8 +1370,24 @@ def build_blog():
     print("Created blog index: blog/index.html")
 
 
+def _check_published_prices():
+    """The homepage is hand-edited. Fail the build if it drifts from the ad prices."""
+    home = Path("index.html").read_text(encoding="utf-8")
+    missing = []
+    for label, price, _min_m, _max_m in PRICE_TIERS:
+        if label not in home or f"{price} <span class=\"price-currency\">₪</span>" not in home:
+            missing.append(f"{label} / {price}")
+        if "כולל התקנה" not in home:
+            missing.append("כולל התקנה")
+    if "המחיר הסופי תלוי בפרויקט" not in home:
+        missing.append("final-price note")
+    if missing:
+        raise SystemExit("Homepage is missing advertised prices: " + ", ".join(missing))
+
+
 if __name__ == "__main__":
     build_city_pages()
     build_service_pages()
     build_blog()
+    _check_published_prices()
     print("Done! All pages created successfully.")
