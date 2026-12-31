@@ -207,8 +207,13 @@
   </url>
   <url>
     <loc>https://mordechaigidur.co.il/blog/</loc>
-    <lastmod>2026-12-24</lastmod>
+    <lastmod>2026-12-31</lastmod>
     <priority>0.70</priority>
+  </url>
+  <url>
+    <loc>https://mordechaigidur.co.il/blog/construction-site-near-school-fencing</loc>
+    <lastmod>2026-12-31</lastmod>
+    <priority>0.60</priority>
   </url>
   <url>
     <loc>https://mordechaigidur.co.il/blog/prevent-unauthorized-site-entry</loc>
